@@ -1,0 +1,73 @@
+// Сервер уведомлений трекера. Вставь целиком в Cloudflare Worker.
+// Нужны: KV-хранилище с именем привязки DB и расписание * * * * *
+const enc = new TextEncoder();
+const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const un64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const cat = (...a) => { const r = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { r.set(x, i); i += x.length; } return r; };
+const reply = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' } });
+
+async function keys(env) {
+  let k = await env.DB.get('vapid', 'json');
+  if (!k) {
+    const p = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    k = { pub: b64(await crypto.subtle.exportKey('raw', p.publicKey)), jwk: await crypto.subtle.exportKey('jwk', p.privateKey) };
+    await env.DB.put('vapid', JSON.stringify(k));
+  }
+  return k;
+}
+async function hkdf(salt, ikm, info, len) {
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, len * 8));
+}
+async function send(env, sub, site, msg) {
+  const v = await keys(env), peer = un64(sub.keys.p256dh), auth = un64(sub.keys.auth);
+  const own = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const ownPub = new Uint8Array(await crypto.subtle.exportKey('raw', own.publicKey));
+  const peerKey = await crypto.subtle.importKey('raw', peer, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: peerKey }, own.privateKey, 256));
+  const ikm = await hkdf(auth, shared, cat(enc.encode('WebPush: info\0'), peer, ownPub), 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, enc.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, enc.encode('Content-Encoding: nonce\0'), 12);
+  const aes = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const data = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, aes, cat(enc.encode(JSON.stringify(msg)), new Uint8Array([2]))));
+  const body = cat(salt, new Uint8Array([0, 0, 16, 0, 65]), ownPub, data);
+  const part = o => b64(enc.encode(JSON.stringify(o)));
+  const head = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud: new URL(sub.endpoint).origin, exp: Math.floor(Date.now() / 1000) + 43200, sub: site });
+  const sk = await crypto.subtle.importKey('jwk', v.jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const jwt = head + '.' + b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, sk, enc.encode(head)));
+  return fetch(sub.endpoint, { method: 'POST', body, headers: { authorization: `vapid t=${jwt}, k=${v.pub}`, 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '3600', urgency: 'high' } });
+}
+
+export default {
+  async fetch(req, env) {
+    if (!env.DB) return reply({ error: 'Не подключено хранилище DB' }, 500);
+    if (req.method !== 'POST') return reply({ ok: true, text: 'Сервер работает' });
+    let q; try { q = await req.json(); } catch { return reply({ error: 'Непонятный запрос' }, 400); }
+    if (typeof q.code !== 'string' || q.code.length < 16) return reply({ error: 'Нет кода' }, 403);
+    const code = await env.DB.get('code');
+    if (!code) await env.DB.put('code', q.code);
+    else if (code !== q.code) return reply({ error: 'Код не подходит' }, 403);
+    const site = new URL(req.url).origin;
+    if (q.op === 'key') return reply({ key: (await keys(env)).pub });
+    if (q.op === 'load') return reply({ state: await env.DB.get('state', 'json') });
+    if (q.op === 'save') {
+      await env.DB.put('state', JSON.stringify(q.state));
+      await env.DB.put('plan', JSON.stringify({ site, sub: q.sub, items: q.items }));
+      return reply({ ok: true });
+    }
+    if (q.op === 'test') {
+      const r = await send(env, q.sub, site, { title: 'Уведомления работают', body: 'Теперь трекер сам напомнит о делах.', tag: 'test' });
+      return r.ok ? reply({ ok: true }) : reply({ error: 'Служба пушей ответила ' + r.status + ' ' + (await r.text()).slice(0, 200) }, 502);
+    }
+    return reply({ error: 'Неизвестная команда' }, 400);
+  },
+  async scheduled(ev, env) {
+    const p = await env.DB.get('plan', 'json');
+    if (!p || !p.sub) return;
+    const now = Math.floor(ev.scheduledTime / 60000);
+    const due = p.items.filter(i => Math.floor(i.t / 60000) === now);
+    const res = await Promise.allSettled(due.map(i => send(env, p.sub, p.site, { title: i.title, body: i.body, tag: i.tag })));
+    res.forEach(r => { if (r.status === 'rejected') console.log(String(r.reason)); else if (!r.value.ok) console.log('push', r.value.status); });
+  }
+};
