@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Привычки</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Привычки">
+<meta name="theme-color" content="#12141f">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
+<style>
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+:root{color-scheme:dark;--bg:#12141f;--card:#1c1f2e;--line:#30354a;--text:#f0eee8;--dim:#a0a5bb;--on:#ffb454;--ink:#241500}
+body{background:var(--bg);color:var(--text);font:17px/1.4 -apple-system,system-ui,sans-serif;min-height:100vh;
+padding:calc(env(safe-area-inset-top) + 24px) 16px calc(env(safe-area-inset-bottom) + 32px)}
+main{max-width:520px;margin:auto}
+button,input{font:inherit;color:inherit}
+button{border:0;background:none;cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:2px solid var(--on);outline-offset:2px}
+h1{font-size:30px;line-height:1.15}
+#sum{color:var(--dim);margin:4px 0 20px}
+.h{background:var(--card);border-radius:18px;padding:16px;margin-bottom:12px}
+.top{display:flex;gap:12px;align-items:center}
+.name{flex:1;min-width:0;text-align:left;padding:4px 0;overflow-wrap:anywhere}
+.name b{display:block;font-size:18px;font-weight:600}
+.name span{color:var(--dim);font-size:14px}
+.go{width:52px;height:52px;border-radius:50%;border:2px solid var(--line);font-size:24px;flex:none}
+.go.on{background:var(--on);border-color:var(--on);color:var(--ink)}
+.week,.days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:14px}
+.week button,.days button{height:44px;border-radius:12px;font-size:14px;color:var(--dim);border:1px solid transparent}
+.week button.plan,.days button{border-color:var(--line)}
+.week button.now{color:var(--text);font-weight:700;text-decoration:underline;text-underline-offset:4px}
+.week button.on,.days button.on{background:var(--on);color:var(--ink);font-weight:600}
+.week button:disabled{opacity:.45}
+.big{width:100%;min-height:50px;border-radius:14px;background:var(--on);color:var(--ink);font-weight:600;margin-top:8px}
+.quiet{background:none;color:var(--dim);font-weight:400}
+#warn{background:#5a2430;border-radius:12px;padding:12px;margin-bottom:12px}
+#empty{color:var(--dim);padding:24px 0}
+dialog{margin:auto;width:calc(100% - 32px);max-width:440px;border:0;border-radius:20px;background:var(--card);color:var(--text);padding:20px}
+dialog::backdrop{background:#000a}
+dialog h2{font-size:22px;margin-bottom:12px}
+label{display:block;color:var(--dim);font-size:14px;margin-bottom:4px}
+input{width:100%;height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:0 12px;font-size:17px}
+.mode{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:14px}
+.mode button{min-height:44px;border-radius:12px;border:1px solid var(--line);color:var(--dim)}
+.mode button.on{border-color:var(--on);color:var(--text)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<div id="warn" hidden>Телефон не даёт сохранять отметки. Выключи приватный режим Safari.</div>
+<h1 id="date"></h1><p id="sum"></p>
+<div id="list"></div>
+<p id="empty" hidden>Пока пусто. Добавь первую привычку.</p>
+<button class="big" id="add">Добавить привычку</button>
+<button class="big quiet" id="exp">Скачать копию</button>
+<button class="big quiet" id="imp">Загрузить копию</button>
+<input type="file" id="file" accept=".json,application/json" hidden>
+</main>
+<dialog id="dlg"><h2 id="dt"></h2>
+<label for="nm">Название</label><input id="nm" maxlength="60" autocomplete="off">
+<div class="mode"><button id="mD">По дням</button><button id="mW">Раз в неделю</button></div>
+<div class="days" id="days"></div>
+<button class="big" id="save">Сохранить</button>
+<button class="big quiet" id="del">Удалить привычку</button>
+<button class="big quiet" id="cancel">Отмена</button>
+</dialog>
+<script>
+const $=i=>document.getElementById(i),KEY='habits-v1',W=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+const START=[{id:'gym',name:'Зал',mode:'days',days:[1,3,6],goal:3,done:{}},{id:'pdd',name:'Тема по ПДД',mode:'week',days:[0,1,2,3,4],goal:4,done:{}}];
+let data=load(),edit=null,form;
+function valid(a){return Array.isArray(a)&&a.every(h=>h&&typeof h.name==='string'&&(h.mode==='days'||h.mode==='week')&&Array.isArray(h.days)&&h.days.every(d=>d>=0&&d<7)&&h.goal>=1&&h.goal<=7&&h.done&&typeof h.done==='object')}
+function load(){try{const a=JSON.parse(localStorage.getItem(KEY));if(valid(a))return a}catch(e){}return START}
+function store(){try{localStorage.setItem(KEY,JSON.stringify(data));$('warn').hidden=true}catch(e){$('warn').hidden=false}}
+const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const plus=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
+const wd=d=>(d.getDay()+6)%7,mon=d=>plus(d,-wd(d));
+const count=(h,m)=>W.reduce((s,_,i)=>s+(h.done[key(plus(m,i))]?1:0),0);
+function streak(h){const t=new Date();let n=0;
+ if(h.mode==='week'){let m=mon(t);if(count(h,m)>=h.goal)n++;for(m=plus(m,-7);count(h,m)>=h.goal;m=plus(m,-7))n++;return n}
+ for(let i=0;i<4000;i++){const d=plus(t,-i);if(!h.days.includes(wd(d)))continue;if(h.done[key(d)])n++;else if(i)break}return n}
+function word(n,a,b,c){const x=n%10,y=n%100;return x===1&&y!==11?a:x>1&&x<5&&(y<12||y>14)?b:c}
+function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+function toggle(h,k){if(h.done[k])delete h.done[k];else h.done[k]=1;store();draw()}
+function draw(){const t=new Date(),k=key(t),m=mon(t);
+ $('date').textContent=t.toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long'}).replace(/^./,c=>c.toUpperCase());
+ const plan=data.filter(h=>h.mode==='days'?h.days.includes(wd(t)):h.done[k]||count(h,m)<h.goal),left=plan.filter(h=>!h.done[k]).length;
+ $('sum').textContent=!plan.length?'На сегодня ничего нет, отдыхай':left?'Осталось сегодня: '+left:'На сегодня всё сделано';
+ $('empty').hidden=!!data.length;const L=$('list');L.textContent='';
+ data.forEach(h=>{const c=el('div','h'),top=el('div','top'),n=el('button','name'),s=streak(h);
+  n.append(el('b','',h.name),el('span','',(h.mode==='week'?count(h,m)+' из '+h.goal+' за неделю':h.days.map(i=>W[i]).join(', '))+(s?' · серия '+s+' '+(h.mode==='week'?word(s,'неделя','недели','недель'):word(s,'раз','раза','раз')):'')));
+  n.setAttribute('aria-label','Изменить: '+h.name);n.onclick=()=>open_(h);
+  const g=el('button','go'+(h.done[k]?' on':''),h.done[k]?'✓':'');g.setAttribute('aria-label',h.name+': сегодня');g.setAttribute('aria-pressed',!!h.done[k]);g.onclick=()=>toggle(h,k);
+  top.append(n,g);const w=el('div','week');
+  W.forEach((x,i)=>{const d=plus(m,i),q=key(d),b=el('button',(h.done[q]?'on ':'')+(h.mode==='days'&&h.days.includes(i)?'plan ':'')+(q===k?'now':''),x);b.disabled=q>k;b.setAttribute('aria-pressed',!!h.done[q]);b.onclick=()=>toggle(h,q);w.append(b)});
+  c.append(top,w);L.append(c)})}
+function open_(h){edit=h;form=h?{mode:h.mode,days:[...h.days],goal:h.goal}:{mode:'days',days:[0,1,2,3,4,5,6],goal:3};
+ $('dt').textContent=h?'Изменить':'Новая привычка';$('nm').value=h?h.name:'';$('del').hidden=!h;fill();$('dlg').showModal()}
+function fill(){const d=form.mode==='days';$('mD').className=d?'on':'';$('mW').className=d?'':'on';const D=$('days');D.textContent='';
+ W.forEach((x,i)=>{const on=d?form.days.includes(i):form.goal===i+1,b=el('button',on?'on':'',d?x:i+1);b.setAttribute('aria-pressed',on);
+  b.onclick=()=>{if(!d)form.goal=i+1;else form.days=on?form.days.filter(z=>z!==i):[...form.days,i].sort();fill()};D.append(b)})}
+$('mD').onclick=()=>{form.mode='days';fill()};$('mW').onclick=()=>{form.mode='week';fill()};
+$('add').onclick=()=>open_(null);$('cancel').onclick=()=>$('dlg').close();
+$('save').onclick=()=>{const name=$('nm').value.trim();if(!name){$('nm').focus();return}if(form.mode==='days'&&!form.days.length){alert('Выбери хотя бы один день');return}
+ if(edit)Object.assign(edit,form,{name});else data.push({id:String(Date.now()),name,...form,done:{}});store();draw();$('dlg').close()};
+$('del').onclick=()=>{if(confirm('Удалить «'+edit.name+'» со всеми отметками?')){data=data.filter(h=>h!==edit);store();draw();$('dlg').close()}};
+$('exp').onclick=async()=>{const f=new File([JSON.stringify(data)],'privychki-'+key(new Date())+'.json',{type:'application/json'});
+ if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]})}catch(e){}return}
+ const a=el('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()};
+$('imp').onclick=()=>$('file').click();
+$('file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{const a=JSON.parse(await f.text());if(!valid(a))throw 0;if(confirm('Заменить текущие отметки копией?')){data=a;store();draw()}}catch(x){alert('Это не копия из трекера')}};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)draw()});
+store();draw();
+if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
