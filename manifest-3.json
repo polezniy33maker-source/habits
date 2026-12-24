@@ -1,0 +1,1 @@
+{"name": "Привычки", "short_name": "Привычки", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#12141f", "theme_color": "#12141f", "icons": [{"src": "icon-3.png", "sizes": "512x512", "type": "image/png"}]}
