@@ -1,4 +1,4 @@
-const C='habits-6',F=['./','index.html','manifest.json','icon.png','icon-2.png','icon-3.png','icon-4.png','icon-5.png'];
+const C='habits-7',F=['./','index.html','manifest.json','icon.png','icon-2.png','icon-3.png','icon-4.png','icon-5.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(F.map(f=>new Request(f,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('habits-')&&x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{
